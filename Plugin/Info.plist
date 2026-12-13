@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>PianoDesk AI</string>
+<key>CFBundleIdentifier</key><string>local.pianodesk.midifx</string>
+<key>CFBundleExecutable</key><string>PianoDeskFX</string>
+<key>CFBundlePackageType</key><string>BNDL</string>
+<key>CFBundleShortVersionString</key><string>1.2.0</string>
+<key>CFBundleVersion</key><string>1.2.0</string>
+<key>AudioComponents</key><array><dict>
+<key>name</key><string>PianoDesk: PianoDesk AI</string>
+<key>description</key><string>PianoDesk AI</string>
+<key>factoryFunction</key><string>PianoDeskFactory</string>
+<key>type</key><string>aumi</string>
+<key>subtype</key><string>PdFx</string>
+<key>manufacturer</key><string>PnDk</string>
+<key>version</key><integer>66048</integer>
+<key>sandboxSafe</key><true/>
+</dict></array></dict></plist>

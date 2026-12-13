@@ -1,0 +1,34 @@
+.DS_Store
+/build/
+/work/
+/outputs/
+.DerivedData/
+DerivedData/
+.swiftpm/
+.build/
+xcuserdata/
+.env
+.env.*
+*.p12
+*.key
+*.pem
+*.mobileprovision
+*.app/
+*.component/
+*.logicx
+*.logicx/
+*.band/
+*.mid
+*.midi
+*.pst
+*.wav
+*.aif
+*.aiff
+*.mp3
+*.m4a
+*.flac
+*.log
+__pycache__/
+# Personal performance profile and the preset with a copy embedded.
+/Resources/Velocity.json
+/PianoDesk Touch.js
