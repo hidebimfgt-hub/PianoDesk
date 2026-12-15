@@ -43,6 +43,7 @@ struct Harmony {
         var localKey = -1
         var locked = false
         var technique = 0
+        var bass:Int?
     }
     struct Chord {
         let root:Int, suffix:String, intervals:[Int]
@@ -233,7 +234,7 @@ struct Harmony {
         }
         guard cells.contains(where:{$0.choice>=0}) else{throw Issue("コードがすべて休みです。")}
         for c in cells where c.choice>=0 {
-            let chord=options[c.choice],bass=chord.root>=9 ? 24+chord.root:36+chord.root
+            let chord=options[c.choice],root=c.bass ?? chord.root,bass=root>=9 ? 24+root:36+root
             let pitches=(47...67).filter{chord.tones.contains($0%12)}
             let count=chord.intervals.count
             var best=Int.max,hand=[Int]()

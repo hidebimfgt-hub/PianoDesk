@@ -224,13 +224,13 @@ private final class Logic {
             board.clearContents()
             board.setString(result,forType:Transfer.reply)
         }
-        guard let data=board.data(forType:Transfer.input),data.count<300000,
+        guard let data=board.data(forType:Transfer.input),data.count<750000,
               let t=try? JSONDecoder().decode(Transfer.self,from:data),
               (1...9999).contains(t.first),(1...256).contains(t.bars),t.last<=9999,
               let song=try? Song(t.midi),song.ppq==960,song.tracks.count==1,
-              song.tracks[0].title==t.label,!song.tracks[0].faulty,song.tracks[0].events.allSatisfy({$0.on || $0.off || $0.bytes.starts(with:[255,47,0]) || $0.bytes.starts(with:[255,3])}) else{return}
+              song.tracks[0].title==t.label,!song.tracks[0].faulty,song.tracks[0].events.allSatisfy({$0.on || $0.off || ($0.bytes[0]&240==176 && $0.bytes[1]==64) || $0.bytes.starts(with:[255,47,0]) || $0.bytes.starts(with:[255,3])}) else{return}
         let options=[kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true] as CFDictionary
-        guard AXIsProcessTrustedWithOptions(options) else{result="システム設定 → プライバシーとセキュリティ → アクセシビリティで PianoDesk Link を許可してください。";return}
+        guard AXIsProcessTrustedWithOptions(options) else{result="システム設定 → プライバシーとセキュリティ → アクセシビリティで PianoDesk Link 2 を許可してください。";return}
         var step="準備"
         var logic:Logic?
         do {

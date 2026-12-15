@@ -23,6 +23,9 @@ extension Harmony {
                 options.append(chord)
             }
         }
+        for (suffix,intervals) in Self.colors {
+            for root in 0..<12 {options.append(.init(root:root,suffix:suffix,intervals:intervals))}
+        }
     }
     func tonic(_ i:Int)->Int { cells[i].localKey<0 ? key:cells[i].localKey }
     func chordName(_ id:Int,_ k:Int)->String {
@@ -186,6 +189,7 @@ extension Harmony {
         for l in layers.indices.reversed() {
             let i=indices[l],step=layers[l][cursor]
             if edit.contains(i) {
+                if cells[i].choice != step.candidate.id {cells[i].bass=nil}
                 cells[i].choice=step.candidate.id
                 cells[i].technique=step.candidate.kind.rawValue
             }

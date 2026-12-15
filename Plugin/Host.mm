@@ -6,7 +6,7 @@ int main(){
  @autoreleasepool{
   [NSApplication sharedApplication];
   [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-  AudioComponentDescription d={'aumi','PdFx','PnDk',0,0};
+  AudioComponentDescription d={'aumi','PdV2','PnDk',0,0};
   AudioComponent c=AudioComponentFindNext(nullptr,&d);assert(c);
   AudioUnit au;assert(!AudioComponentInstanceNew(c,&au));assert(!AudioUnitInitialize(au));
   AudioUnitCocoaViewInfo info{};UInt32 size=sizeof(info);

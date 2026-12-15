@@ -1,14 +1,15 @@
 # PianoDesk ｜ ピアノの打ち込みを日本語で編集する
 
-Logic ProのMIDI FXとして使う場合は [PianoDesk AI 1.2.0 の操作ガイド](Plugin/README.md) をご覧ください。メロディーの取得、コードの再提案、転調、停止中の別トラックへの配置に対応します。
+Logic ProのMIDI FXとして使う場合は [PianoDesk AI 2（バージョン2.1.1）の操作ガイド](Plugin/README.md) をご覧ください。メロディーからのコード提案に加え、既存演奏のアレンジ、7奏法、参考MIDIの登録、選択区間の書き出しに対応します。1.xとは別のMIDI FXです。
 
 ## ビルドとテスト
 
 macOS 26以降とFoundation Models対応のXcode開発ツールを使います。日本語のAI機能はApple Intelligenceを有効にした対応Macで利用できます。
 
 - `zsh Plugin/test.sh` で、楽曲ファイルを使わずに和声・指示解釈・MIDI・転送のテストを実行します。
-- `zsh Plugin/build.sh` でMIDI FXとPianoDesk Linkをビルドします。初回はAppleのAudioUnitSDKを指定コミットで取得します。
+- `zsh Plugin/build.sh` でMIDI FXとPianoDesk Link 2をビルドします。初回はAppleのAudioUnitSDKを指定コミットで取得します。
 - `zsh Plugin/install.sh` はこのMacのユーザー用プラグインとLinkを更新し、auvalで検証します。Linkのビルドが変わった場合、アクセシビリティの再許可が必要になることがあります。
+- `zsh Plugin/studio-test.sh` でテスト・インストール後の実機連携と画面を確認します。
 - `zsh build.sh` で単体アプリを `build/PianoDesk.app` に作成します。
 
 楽曲、Logicプロジェクト、個人の演奏プロファイルと生成済みプリセットはGitの対象外です。ビルド時に `Resources/Velocity.json` があれば使用し、なければ動作確認用の合成した強弱を使います。`train.py` と `Tests/test.sh` は別途ローカルの学習・検証素材がある場合に使います。

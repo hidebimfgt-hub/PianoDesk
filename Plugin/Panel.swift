@@ -5,18 +5,23 @@ import UniformTypeIdentifiers
 
 // The native property transport uses an eight-word header and fixed capacity note pairs.
 struct Roll {
-    static let size=8+2*16384
+    static let pedal=1<<20
+    static let size=8+2*65536
     var words:[Int32]
     var first:Int{Int(words[0])}
     var last:Int{Int(words[1])}
     var span:Int{Int(words[2])}
     var count:Int{Int(words[6])}
     func midi(forPlacement:Bool=false,destination:Int?=nil)throws->Data {
-        guard count>0,count<=16384 else{throw Issue("メロディーがありません。取得を開始し、Logicで再生してください。")}
+        guard count>0,count<=65536 else{throw Issue("メロディーがありません。取得を開始し、Logicで再生してください。")}
         let length=(last-first+1)*span
         var events=[Event](),held=Set<Int>()
         for i in 0..<count {
             let tick=Int(words[8+2*i]),bits=Int(words[9+2*i])
+            if bits & Self.pedal != 0 {
+                events.append(.init(t:tick,bytes:[UInt8(176+((bits>>16)&15)),64,UInt8(bits&127)]))
+                continue
+            }
             let key=(bits>>8)&4095,vel=bits&127
             func add(_ v:Int){events.append(Event(t:tick,bytes:[UInt8((v>0 ? 144:128)+(key>>8)),UInt8(key&127),UInt8(v)]))}
             if held.remove(key) != nil {add(0)}
@@ -64,26 +69,29 @@ struct Roll {
                 note(a+d*3/4,b,keys[1],45)
             }
         }
-        guard notes.count<=16384 else{throw Issue("音数が多いため範囲を短くしてください。")}
+        guard notes.count<=65536 else{throw Issue("音数が多いため範囲を短くしてください。")}
         notes.sort{$0.0==$1.0 ? ($0.1&127)<($1.1&127):$0.0<$1.0}
         var result=Roll(words:Array(repeating:0,count:Self.size))
         result.words.replaceSubrange(0..<6,with:words[0..<6])
         result.words[6]=Int32(notes.count);result.words[7]=Int32(h.request.divisions)
         for (i,x) in notes.enumerated(){result.words[8+2*i]=Int32(x.0);result.words[9+2*i]=Int32(x.1)}
-        // Editor state sits after the event pairs and is saved in the AU state.
-        let base=8+notes.count*2
-        guard base+5+h.cells.count*2<=Self.size else{throw Issue("範囲を短くしてください。")}
-        result.words[base]=0x50444658
-        result.words[base+1]=Int32(h.request.key)
-        result.words[base+2]=motion ? 1:0
-        result.words[base+3]=Int32(h.cells.count)
-        for i in h.cells.indices{result.words[base+4+i]=Int32(h.cells[i].choice)}
-        let ext=base+4+h.cells.count
-        result.words[ext]=0x50444832
-        for (i,c) in h.cells.enumerated() {
-            result.words[ext+1+i]=Int32((c.localKey+1) | (c.locked ? 32:0) | (c.technique<<6))
-        }
+        try result.saveChords(h,motion)
         return result
+    }
+    mutating func saveChords(_ h:Harmony,_ motion:Bool)throws{
+        // Editor state sits after the event pairs and is saved in the AU state.
+        let base=8+count*2
+        guard base+5+h.cells.count*2<=Self.size else{throw Issue("範囲を短くしてください。")}
+        words[base]=0x50444658
+        words[base+1]=Int32(h.request.key)
+        words[base+2]=motion ? 1:0
+        words[base+3]=Int32(h.cells.count)
+        for i in h.cells.indices{words[base+4+i]=Int32(h.cells[i].choice)}
+        let ext=base+4+h.cells.count
+        words[ext]=0x50444832
+        for (i,c) in h.cells.enumerated() {
+            words[ext+1+i]=Int32((c.localKey+1) | (c.locked ? 32:0) | (c.technique<<6) | (((c.bass ?? -1)+1)<<12))
+        }
     }
     func restore(_ score:Roll)throws->(Harmony,Bool){
         let bars=last-first+1,div=Int(score.words[7])
@@ -102,7 +110,9 @@ struct Roll {
                     let local=(code & 31)-1
                     if (-1...23).contains(local) {h.cells[i].localKey=local}
                     h.cells[i].locked=(code & 32) != 0
-                    h.cells[i].technique=ColorMode(rawValue:code>>6)?.rawValue ?? 0
+                    h.cells[i].technique=ColorMode(rawValue:(code>>6)&63)?.rawValue ?? 0
+                    let bass=(code>>12)-1
+                    if (0..<12).contains(bass){h.cells[i].bass=bass}
                 }
                 let choice=Int(score.words[base+4+i])
                 if choice == -1 || h.options.indices.contains(choice){h.cells[i].choice=choice}
@@ -129,13 +139,43 @@ struct Roll {
     @Published var armed=false;@Published var count=0;@Published var ready=false
     @Published var harmony:Harmony?
     @Published var motion=false
+    @Published var tab=0
+    @Published var genre=Genre.ballad
+    @Published var change=Change.color
+    @Published var performance=true
+    @Published var fromBar=1;@Published var toBar=8
+    @Published var profiles=StyleProfile.load()
+    let library=PhraseLibrary.load()
+    @Published var sourceMeter=4
+    @Published var feel:Feel = .auto {didSet {variation=0}}
+    @Published var referenceID:UUID? {
+        didSet {
+            if referenceID==PhraseLibrary.id {blend=100;variation=0}
+            else if oldValue==PhraseLibrary.id {blend=80}
+        }
+    }
+    var personal:PhraseLibrary? {referenceID==PhraseLibrary.id ? library:nil}
+    @Published var blend=80.0
+    @Published var direction=""
+    @Published var service=Service.current
+    @Published var model=Service.current.model
+    @Published var apiKey=""
+    @Published var scoreStart=1;@Published var scoreEnd=8
+    var variation=0
+    var reference:StyleProfile? {profiles.first{$0.id==referenceID}}
+    func remember()throws {
+        guard let current=harmony,ready else{return}
+        let old=Roll(words:try read(66002,Roll.size))
+        history.append(Snapshot(harmony:current,motion:motion,color:colorMode,mode:mode,performance:performance,scope:scope,roll:old))
+        if history.count>12 {history.removeFirst()}
+    }
     @Published var placing=false
     @Published var thinking=false
     @Published var prompt=""
     @Published var colorMode=ColorMode.standard
     struct Snapshot {
-        let harmony:Harmony, motion:Bool, color:ColorMode, mode:Int
-        let scope:Direction
+        let harmony:Harmony, motion:Bool, color:ColorMode, mode:Int, performance:Bool
+        let scope:Direction,roll:Roll
     }
     @Published var history=[Snapshot]()
     var scope=Direction()
@@ -147,9 +187,12 @@ struct Roll {
     var timer:Timer?
     init(_ unit:AudioUnit){
         au=unit
-        poll(true)
+        if library != nil {referenceID=PhraseLibrary.id;blend=100}
+        poll(true);fromBar=first;toBar=last
         if ready,let cap=try? read(66001,Roll.size),let score=try? read(66002,Roll.size),
            let (h,arp)=try? Roll(words:cap).restore(Roll(words:score)){
+            scoreStart=Int(score[0]);scoreEnd=Int(score[1]);fromBar=scoreStart;toBar=scoreEnd
+            performance=mode==2
             harmony=h;key=h.request.key;division=h.request.divisions;motion=arp
         }
     }
@@ -176,7 +219,14 @@ struct Roll {
         guard let s=try? read(66000,12) else{status="接続待ち";return}
         capturedFirst=Int(s[0])
         if initial {first=Int(s[0]);last=Int(s[1]);destination=first}
-        if armed && s[3]==0 {message="取得終了。「コードを提案」で進行を確認できます。"}
+        if armed && s[3]==0 {message="取得終了。メロディーならコード提案、ピアノ伴奏ならアレンジに進みます。"}
+        if (initial || armed) && s[3]==0 && s[4]>0,let data=try? read(66001,Roll.size) {
+            sourceMeter=data[5]==4 ? Int(data[4]):0
+            if personal != nil && sourceMeter != 4 && sourceMeter != 3 {
+                referenceID=nil
+                message="この拍子は手癖ミックスの対象外です。参考を「なし」にしました。"
+            }
+        }
         armed=s[3]==1;count=Int(s[4]);ready=s[5]>0;mode=Int(s[2])
         if s[9] != 0 {message="取得上限です。短い範囲で取り直してください。"}
         if s[10] != 0 {message="拍子が変わりました。一定拍子の区間を指定してください。"}
@@ -199,7 +249,7 @@ struct Roll {
                 guard first>=1,last>=first,last<=9999,last-first<256 else{throw Issue("1〜9999小節のうち、連続する256小節以内で指定してください。")}
                 try command(1,first,last)
                 if followsSource {destination=first}
-                harmony=nil;history=[];scope=Direction()
+                harmony=nil;history=[];scope=Direction();fromBar=first;toBar=last;performance=true
                 message="Logicで第\(first)小節の少し前から第\(last)小節の終わりまで再生してください。"
             }
             poll(false)
@@ -267,11 +317,9 @@ struct Roll {
         guard h.length==(r.last-r.first+1)*r.span else{throw Issue("取得した範囲と一致しません。")}
         let a=try r.arrange(h,arp)
         guard a.count>0 else{throw Issue("すべて休みです。")}
+        if remember {try self.remember()}
         try send(66002,a.words)
-        if remember,let current=harmony {
-            history.append(Snapshot(harmony:current,motion:motion,color:colorMode,mode:mode,scope:scope))
-            if history.count>12 {history.removeFirst()}
-        }
+        scoreStart=a.first;scoreEnd=a.last;performance=false
         harmony=h;motion=arp
         try choose(output ?? (mode==0 ? 1:mode))
         message="第\(r.first)小節から試聴できます。"
@@ -279,7 +327,10 @@ struct Roll {
     func undo(){
         guard let previous=history.last else{return}
         do {
-            try apply(previous.harmony,arp:previous.motion,remember:false,output:previous.mode)
+            try send(66002,previous.roll.words)
+            try choose(previous.mode)
+            harmony=previous.harmony;motion=previous.motion;performance=previous.performance
+            scoreStart=previous.roll.first;scoreEnd=previous.roll.last;fromBar=scoreStart;toBar=scoreEnd
             key=previous.harmony.request.key;division=previous.harmony.request.divisions
             colorMode=previous.color;scope=previous.scope;history.removeLast()
             message="前の案に戻しました。"
@@ -288,7 +339,7 @@ struct Roll {
     func choose(_ value:Int)throws{try command(3,value);poll(false)}
     func replace(_ i:Int,_ choice:Int?){
         guard var h=harmony,h.cells.indices.contains(i) else{return}
-        if let choice {h.cells[i].choice=choice;h.cells[i].locked=true;h.cells[i].technique=0}
+        if let choice {h.cells[i].choice=choice;h.cells[i].bass=nil;h.cells[i].locked=true;h.cells[i].technique=0}
         else {h.cells[i].locked.toggle()}
         do{try apply(h,arp:motion,output:mode);message=h.cells[i].locked ? "再提案でもこのコードを残します。":"固定を解除しました。"}catch{message=error.localizedDescription}
     }
@@ -300,7 +351,6 @@ struct Roll {
             let score=Roll(words:try read(66003,Roll.size))
             let target=followsSource ? score.first:destination
             let bars=score.last-score.first+1
-            guard first==score.first,last==score.last else{throw Issue("上の範囲は取得時の小節に戻し、配置先は下で指定してください。")}
             guard target>=1,target<=9999,bars>0,target+bars-1<=9999 else{throw Issue("配置範囲を1〜9999小節に収めてください。")}
             let request=Transfer(first:target,bars:bars,midi:try score.midi(forPlacement:true,destination:target))
             let packet=try JSONEncoder().encode(request)
@@ -336,8 +386,17 @@ struct Roll {
         }catch{message=error.localizedDescription}
     }
 }
-private let accent=Color(red:0.37,green:0.88,blue:0.77)
-private struct BarCard:ViewModifier {
+let accent=Color(red:0.37,green:0.88,blue:0.77)
+struct PrimaryButton:ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration:Configuration)->some View {
+        configuration.label.fontWeight(.semibold).foregroundStyle(Color.black)
+            .padding(.horizontal,13).padding(.vertical,7)
+            .background(accent.opacity(configuration.isPressed ? 0.7:1),in:Capsule())
+            .opacity(enabled ? 1:0.44)
+    }
+}
+struct BarCard:ViewModifier {
     func body(content:Content)->some View{
         content.padding(11).background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:13))
     }
@@ -354,8 +413,9 @@ struct Panel:View {
     var capture:some View{
         VStack(spacing:8){
             HStack{
-                Label("メロディー",systemImage:"waveform").fontWeight(.semibold)
+                Label("演奏を取得",systemImage:"waveform").fontWeight(.semibold)
                 Spacer()
+                Button("MIDIを開く…"){m.openMIDI(false)}.disabled(m.armed)
                 Text("受信 \(m.count) イベント").foregroundStyle(.secondary).monospacedDigit()
             }
             HStack{
@@ -374,7 +434,9 @@ struct Panel:View {
                     Text("1 / 小節").tag(1)
                     Text("2 / 小節").tag(2)
                 }.labelsHidden().pickerStyle(.segmented)
-                Button(m.sameAnalysis ? "再提案":"コードを提案"){m.generate()}.controlSize(.large).disabled(m.armed || m.count==0)
+                if m.tab==0 {
+                    Button(m.sameAnalysis ? "再提案":"コードを提案"){m.generate()}.controlSize(.large).disabled(m.armed || m.count==0)
+                }
             }
         }.modifier(BarCard())
     }
@@ -414,7 +476,7 @@ struct Panel:View {
                                     ForEach(h.menuIDs(i),id:\.self){j in Button(h.chordName(j,h.tonic(i))){m.replace(i,j)}}
                                     Divider()
                                     Button("休み"){m.replace(i,-1)}
-                                } label:{Text(h.chordName(cell.choice,h.tonic(i)))}
+                                } label:{Text(h.symbol(i))}
                                 .frame(maxWidth:.infinity,alignment:.leading)
                             }.padding(5).background(.white.opacity(0.055),in:RoundedRectangle(cornerRadius:7))
                         }
@@ -427,9 +489,6 @@ struct Panel:View {
                     Text(m.ready ? "再分析するには「コードを提案」を押してください。":"一定拍子の曲に対応。1回につき最大256小節。").font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth:.infinity).frame(height:116)
             }
-            Picker("再生",selection:Binding(get:{m.mode},set:{v in do{try m.choose(v)}catch{m.message=error.localizedDescription}})){
-                Text("元の演奏").tag(0);Text("重ねる").tag(1);Text("伴奏のみ").tag(2)
-            }.pickerStyle(.segmented).disabled(!m.ready)
         }.modifier(BarCard())
     }
     var guidance:some View {
@@ -453,14 +512,24 @@ struct Panel:View {
         VStack(spacing:8){
             HStack{
                 Image(systemName:"pianokeys").font(.title).foregroundStyle(accent)
-                Text("PianoDesk AI").font(.system(size:22,weight:.semibold,design:.rounded))
+                Text("PianoDesk AI 2").font(.system(size:22,weight:.semibold,design:.rounded))
                 Spacer()
+                if m.ready {Text("出力  \(m.scoreStart)–\(m.scoreEnd) 小節").foregroundStyle(accent).monospacedDigit()}
                 Circle().fill(m.armed ? Color.orange:accent).frame(width:7,height:7)
                 Text(m.status).monospacedDigit().font(.caption)
             }
-            capture
-            guidance
-            chords
+            Picker("",selection:$m.tab){
+                Text("コード提案").tag(0);Text("アレンジ").tag(1)
+                Text("参考演奏").tag(2);Text("API設定").tag(3)
+            }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
+            if m.tab<2 {
+                capture.onDrop(of:[UTType.fileURL],isTargeted:nil){m.drop($0,reference:false)}
+                if m.tab==0 {guidance;chords} else {arranger}
+                Spacer(minLength:0)
+                Picker("再生",selection:Binding(get:{m.mode},set:{v in do{try m.choose(v)}catch{m.message=error.localizedDescription}})){
+                    Text("元の演奏").tag(0);Text("重ねる").tag(1);Text("伴奏のみ").tag(2)
+                }.pickerStyle(.segmented).disabled(!m.ready)
+            } else if m.tab==2 {library;Spacer()} else {settings;Spacer()}
             VStack(spacing:10){
                 HStack{
                     Text("ピアノタッチ").fontWeight(.medium);Spacer()
@@ -469,7 +538,7 @@ struct Panel:View {
                     }.labelsHidden().pickerStyle(.segmented).frame(width:242)
                 }
                 HStack{
-                    Text("学習").foregroundStyle(.secondary)
+                    Text("強弱補正").foregroundStyle(.secondary)
                     Slider(value:Binding(get:{m.mix},set:{m.setParam(1,$0)}),in:0...100,step:1)
                     Text("\(Int(m.mix))%").frame(width:40).monospacedDigit().foregroundStyle(accent)
                     Text("強さ").foregroundStyle(.secondary)
@@ -478,26 +547,33 @@ struct Panel:View {
                 }
             }.modifier(BarCard())
             HStack(spacing:7){
-                bar("配置先",Binding(get:{m.followsSource ? m.capturedFirst:m.destination},set:{m.followsSource=false;m.destination=$0}))
-                Button("取得位置"){m.followsSource=true}.controlSize(.small).fixedSize()
+                bar("配置先",Binding(get:{m.followsSource ? m.scoreStart:m.destination},set:{m.followsSource=false;m.destination=$0}))
+                Button("元位置"){m.followsSource=true}.controlSize(.small).fixedSize()
                 Spacer(minLength:0)
-                Button("MIDIを保存…"){m.save()}.controlSize(.small)
+                Label("MIDI",systemImage:"hand.draw").foregroundStyle(accent).padding(6)
+                    .background(accent.opacity(0.12),in:RoundedRectangle(cornerRadius:6))
+                    .onDrag{m.drag()}.help("このMIDIをLogicのトラックへドラッグ")
+                Button("保存…"){m.save()}.controlSize(.small)
                 Button{m.place()}label:{
                     Label(m.placing ? "配置中…":"別トラックに反映",systemImage:"plus.rectangle.on.rectangle")
                         .fontWeight(.semibold).foregroundStyle(.black)
-                }.buttonStyle(.borderedProminent).controlSize(.large)
+                }.buttonStyle(PrimaryButton())
             }.disabled(!m.ready || m.armed)
             Text(m.message).font(.system(size:12)).foregroundStyle(.secondary)
                 .frame(maxWidth:.infinity,alignment:.leading).lineLimit(3).frame(height:44)
-        }.disabled(m.placing || m.thinking).padding(15).frame(width:548,height:670)
+        }.disabled(m.placing || m.thinking).padding(15).frame(width:620,height:730)
         .tint(accent).environment(\.colorScheme,.dark)
         .background(LinearGradient(colors:[Color(red:0.10,green:0.145,blue:0.17),Color(red:0.065,green:0.077,blue:0.112)],startPoint:.topLeading,endPoint:.bottomTrailing))
-        .onAppear{m.watch()}.onDisappear{m.timer?.invalidate();m.stopAI()}
+        .overlay(alignment:.topTrailing){
+            if m.thinking {Button("中止"){m.stopAI();m.message="中止しました。送信済みのAPI利用は取り消せません。"}
+                .buttonStyle(.bordered).background(.black,in:Capsule()).padding(12)}
+        }
+        .onAppear{m.watch()}.onDisappear{m.timer?.invalidate();m.stopAI();m.apiKey=""}
     }
 }
 @MainActor @_cdecl("PDView")
 public func PDView(_ unit:AudioUnit)->UnsafeMutableRawPointer{
     let view=NSHostingView(rootView:Panel(m:Insert(unit)))
-    view.frame=NSRect(x:0,y:0,width:548,height:670)
+    view.frame=NSRect(x:0,y:0,width:620,height:730)
     return Unmanaged.passRetained(view).toOpaque()
 }

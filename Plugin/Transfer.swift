@@ -6,24 +6,24 @@ struct Transfer: Codable {
     let midi:Data
     var last:Int { first+bars-1 }
     var label:String { "PianoDesk \(first)-\(last)" }
-    static let input=NSPasteboard.PasteboardType("local.pianodesk.score")
-    static let reply=NSPasteboard.PasteboardType("local.pianodesk.result")
+    static let input=NSPasteboard.PasteboardType("local.pianodesk2.score")
+    static let reply=NSPasteboard.PasteboardType("local.pianodesk2.result")
     static func board(_ token:String)->NSPasteboard {
-        NSPasteboard(name:.init("local.pianodesk."+token))
+        NSPasteboard(name:.init("local.pianodesk2."+token))
     }
     // AUHostingService can launch the agent without forwarding OpenConfiguration.arguments.
     struct Ticket:Codable {
         let token:UUID
         let created:Date
     }
-    static let ticketType=NSPasteboard.PasteboardType("local.pianodesk.ticket")
+    static let ticketType=NSPasteboard.PasteboardType("local.pianodesk2.ticket")
     static var queue:NSPasteboard {board("pending.v1")}
     static func pending()->Ticket? {
         guard let data=queue.data(forType:ticketType),let t=try? JSONDecoder().decode(Ticket.self,from:data),
               abs(t.created.timeIntervalSinceNow)<10 else{return nil}
         return t
     }
-    static let appName="PianoDesk Link"
+    static let appName="PianoDesk Link 2"
     static var helper:URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/\(appName).app")
     }
@@ -54,7 +54,7 @@ extension Transfer {
             }
             if app.isTerminated {break}
         }
-        throw Issue("PianoDesk Linkの応答がありません。配置先を確認してください。")
+        throw Issue("PianoDesk Link 2の応答がありません。配置先を確認してください。")
     }
 }
 #endif

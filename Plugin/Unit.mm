@@ -10,18 +10,18 @@ using namespace ausdk;
 
 #include "Engine.hpp"
 extern "C" void* PDView(AudioUnit);
-@interface PianoDeskPanelFactory:NSObject<AUCocoaUIBase>
+@interface PianoDeskV2PanelFactory:NSObject<AUCocoaUIBase>
 @end
-@implementation PianoDeskPanelFactory
+@implementation PianoDeskV2PanelFactory
 -(unsigned)interfaceVersion{return 0;}
--(NSString*)description{return @"PianoDesk AI";}
+-(NSString*)description{return @"PianoDesk AI 2";}
 -(NSView*)uiViewForAudioUnit:(AudioUnit)unit withSize:(NSSize)size{return (__bridge_transfer NSView*)PDView(unit);}
 @end
 class PianoDesk final:public AUBase,public Engine {
 public:
  PianoDesk(AudioUnit au):AUBase(au,0,1){
    CreateElements();
-   NSURL* url=[[NSBundle bundleForClass:PianoDeskPanelFactory.class] URLForResource:@"Velocity" withExtension:@"json"];
+   NSURL* url=[[NSBundle bundleForClass:PianoDeskV2PanelFactory.class] URLForResource:@"Velocity" withExtension:@"json"];
    NSData* data=url?[NSData dataWithContentsOfURL:url]:nil;
    NSArray* values=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
    if(values.count==1392)for(int i=0;i<1392;i++)table[i]=[values[i] intValue];
@@ -48,8 +48,8 @@ public:
     switch(id){
      case kAudioUnitProperty_CocoaUI:size=sizeof(AudioUnitCocoaViewInfo);return 0;
      case 66000:size=12*sizeof(int);w=true;return 0;
-     case 66003:case 66001:size=sizeof(PDPattern);return 0;
-     case 66002:size=sizeof(PDPattern);w=true;return 0;
+     case 66003:size=sizeof(PDPattern);return 0;
+     case 66001:case 66002:size=sizeof(PDPattern);w=true;return 0;
      case kAudioUnitProperty_MIDIOutputCallbackInfo:size=sizeof(CFArrayRef);return 0;
      case kAudioUnitProperty_MIDIOutputCallback:size=sizeof(callback);w=true;return 0;
     }
@@ -60,8 +60,8 @@ public:
    if(!sc&&!el)switch(id){
     case kAudioUnitProperty_CocoaUI:{
      auto* view=static_cast<AudioUnitCocoaViewInfo*>(ptr);
-     view->mCocoaAUViewBundleLocation=(__bridge_retained CFURLRef)[NSBundle bundleForClass:PianoDeskPanelFactory.class].bundleURL;
-     view->mCocoaAUViewClass[0]=CFSTR("PianoDeskPanelFactory");return 0;
+     view->mCocoaAUViewBundleLocation=(__bridge_retained CFURLRef)[NSBundle bundleForClass:PianoDeskV2PanelFactory.class].bundleURL;
+     view->mCocoaAUViewClass[0]=CFSTR("PianoDeskV2PanelFactory");return 0;
     }
     case 66000:{
       std::lock_guard lock(gate);auto& r=session.capture;
@@ -76,7 +76,7 @@ public:
       int st=std::clamp(int(GetParameterRT(2)),0,2);
       for(int j=0;j<data->count;j++){
           auto& x=data->points[j];int v=x.bits&127;
-          if(v){
+          if(v && !(x.bits&pedalFlag)){
              double beat=(double(x.tick)+(data->first-1)*data->span)/960.;
              x.bits=(x.bits&~127)|touch(v,(x.bits>>8)&127,beat,g,m,st);
           }
@@ -104,11 +104,15 @@ public:
      else return kAudio_ParamError;
      return 0;
    }
-   if(id==66002 && !sc&&!el && len==sizeof(PDPattern)&&ptr){
+   if((id==66002||id==66001) && !sc&&!el && len==sizeof(PDPattern)&&ptr){
      auto data=std::make_unique<PDPattern>();memcpy(data.get(),ptr,len);
      if(!validPattern(*data))return kAudio_ParamError;
      std::lock_guard lock(gate);
-     session.score=*data;refresh=true;arm=false;return 0;
+     if(id==66001){
+       session.capture=*data;session.score.count=0;session.mode=0;
+       started=wrongMeter=overflow=false;
+     }else session.score=*data;
+     refresh=true;arm=false;return 0;
    }
    return AUBase::SetProperty(id,sc,el,ptr,len);
  }
@@ -123,14 +127,14 @@ public:
     {std::lock_guard lock(gate);
       if(session.capture.count||session.score.count){
        auto data=CFDataCreate(nullptr,(const UInt8*)&session,sizeof(session));
-       CFDictionarySetValue(d,CFSTR("PDSession1"),data);CFRelease(data);
+       CFDictionarySetValue(d,CFSTR("PDSession2"),data);CFRelease(data);
       }
     }
     *out=d;return 0;
  }
  OSStatus RestoreState(CFPropertyListRef in)override{
     auto err=AUBase::RestoreState(in);if(err)return err;
-    auto data=(CFDataRef)CFDictionaryGetValue((CFDictionaryRef)in,CFSTR("PDSession1"));
+    auto data=(CFDataRef)CFDictionaryGetValue((CFDictionaryRef)in,CFSTR("PDSession2"));
     auto state=std::make_unique<Session>();
     if(data && CFGetTypeID(data)==CFDataGetTypeID() && CFDataGetLength(data)==sizeof(Session)){
        memcpy(state.get(),CFDataGetBytePtr(data),sizeof(Session));
